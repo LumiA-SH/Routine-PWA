@@ -8,7 +8,9 @@ const server = await preview({
 let browser;
 try {
   const url = "http://127.0.0.1:4193/Routine-PWA/";
-  browser = process.env.ROUTINE_WEBKIT ? await webkit.launch() : await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  browser = process.env.ROUTINE_WEBKIT
+    ? await webkit.launch()
+    : await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   const p = await browser.newPage({
     isMobile: true,
     hasTouch: true,
@@ -20,6 +22,17 @@ try {
   p.on("request", (r) => {
     if (r.url().startsWith("https:") || r.url().includes("/api/"))
       external.push(r.url());
+  });
+  await p.addInitScript(() => {
+    let clip = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (t) => {
+          clip = t;
+        },
+        readText: async () => clip,
+      },
+    });
   });
   await p.goto(url);
   const button = (name) =>
@@ -41,24 +54,35 @@ try {
       await p.locator("details textarea").inputValue(),
       /오늘 걷기 했어/,
     );
+    await button("RoutineAI 단축어 실행");
+    assert.equal(
+      await p.locator('a[href^="shortcuts:"]').getAttribute("href"),
+      "shortcuts://run-shortcut?name=RoutineAI",
+    );
+    assert.equal(
+      await p.evaluate(() => navigator.clipboard.readText()),
+      await p.locator("details textarea").inputValue(),
+    );
+    await button("답변 가져오기");
+    assert.equal(await p.getByLabel("받은 답변").inputValue(), "");
     await p.reload();
     await button("답변 이어서 입력");
-    await p
-      .getByLabel("받은 답변")
-      .fill("[[expression:default]]\n[[routine:r0:1]]\n잘했어!");
+    await p.evaluate(
+      (t) => navigator.clipboard.writeText(t),
+      "[[expression:default]]\n[[routine:r0:1]]\n잘했어!",
+    );
+    await button("답변 가져오기");
     await button("답변 저장");
     await p.getByText("잘했어!", { exact: true }).waitFor();
     await button("걷기 · 1회 확인");
     await button("기억");
     await button("AI 갱신");
-    await p
-      .getByLabel("받은 답변")
-      .fill(
-        JSON.stringify({
-          items: [{ text: "산책을 좋아한다", type: "기억", folder: "일상" }],
-          merges: [],
-        }),
-      );
+    await p.getByLabel("받은 답변").fill(
+      JSON.stringify({
+        items: [{ text: "산책을 좋아한다", type: "기억", folder: "일상" }],
+        merges: [],
+      }),
+    );
     await button("결과 적용");
     await p.getByText("산책을 좋아한다").first().waitFor();
     assert.deepEqual(external, []);
@@ -85,4 +109,3 @@ try {
   await browser?.close();
   await server.close();
 }
-
