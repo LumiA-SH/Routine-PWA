@@ -122,6 +122,7 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
     preview = useRef(),
     reply = useRef();
   const [shortcut, setShortcut] = useState("");
+  const chat = task.label === "대화";
   async function copyRequest(start) {
     try {
       await navigator.clipboard.writeText(task.prompt);
@@ -145,7 +146,7 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
   }
   return (
     <div className="exchange">
-      <strong>1. ChatGPT에 요청 보내기</strong>
+      <strong>{chat ? "RoutineAI로 대화하기" : "1. ChatGPT에 요청 보내기"}</strong>
       <p>
         설정과 기억 등 개인 정보가 포함될 수 있어요. 사진은 ChatGPT에 따로
         첨부하세요.
@@ -171,69 +172,75 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
       </button>
       <p>
         {task.label === "대화"
-          ? "복귀 링크를 설정하면 답변을 자동 저장해요. 다른 창이 열리면 여기서 답변 가져오기를 누르세요."
+          ? "단축어가 복귀 주소를 열면 답변이 자동 저장돼요. 직접 복사할 필요가 없어요."
           : "결과를 가져온 뒤 직접 확인하고 적용하세요."}
       </p>
-      {launched && <a href={shortcut}>열리지 않았다면 단축어 다시 열기 ↗</a>}
-      <div className="row">
-        <button onClick={() => copyRequest(false)}>
-          {copied ? "다시 복사" : "요청 복사"}
-        </button>
-        <a
-          href="https://chatgpt.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          ChatGPT 웹 열기 ↗
-        </a>
-      </div>
-      <strong>2. 답변 확인하기</strong>
-      <button
-        className={launched && !manual ? "primary" : ""}
-        onClick={async () => {
-          try {
-            const t = await navigator.clipboard.readText();
-            if (!t.trim()) throw Error();
-            if (t.trim() === task.prompt.trim()) {
-              tell(
-                "아직 요청이 남아 있어요. 단축어가 끝난 뒤 다시 가져오세요.",
-              );
-              return;
-            }
-            if (
-              manual.trim() &&
-              manual !== t &&
-              !confirm("입력한 내용을 클립보드 답변으로 바꿀까요?")
-            )
-              return;
-            paste(t);
-          } catch {
-            reply.current.focus();
-            tell("입력칸을 길게 눌러 답변을 붙여넣으세요.");
-          }
-        }}
-      >
-        답변 가져오기
-      </button>
-      <textarea
-        ref={reply}
-        rows={5}
-        aria-label="받은 답변"
-        placeholder="표정과 루틴 표시를 포함한 답변 전체"
-        value={manual}
-        onChange={(e) => paste(e.target.value)}
-      />
-      <button
-        className="primary"
-        disabled={busy || !manual.trim()}
-        onClick={submit}
-      >
-        {task.label === "대화"
-          ? "답변 저장"
-          : task.label === "가격 제안"
-            ? "가격 확인"
-            : "결과 적용"}
-      </button>
+      {launched && <a href={shortcut}>단축어 다시 열기 ↗</a>}
+      <details open={!chat}>
+        <summary>{chat ? "자동 저장이 안 됐나요? · 수동 입력" : "결과 확인 및 적용"}</summary>
+        <div className="exchange">
+          {chat && <p>다른 브라우저가 열렸다면 원래 창에서 답변 가져오기를 누르세요. 단축어가 복사한 답변을 확인한 후 저장하세요.</p>}
+          <div className="row">
+            <button onClick={() => copyRequest(false)}>
+              {copied ? "다시 복사" : "요청 복사"}
+            </button>
+            <a
+              href="https://chatgpt.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              ChatGPT 웹 열기 ↗
+            </a>
+          </div>
+          <strong>답변 확인하기</strong>
+          <button
+            className={launched && !manual ? "primary" : ""}
+            onClick={async () => {
+              try {
+                const t = await navigator.clipboard.readText();
+                if (!t.trim()) throw Error();
+                if (t.trim() === task.prompt.trim()) {
+                  tell(
+                    "아직 요청이 남아 있어요. 단축어가 끝난 뒤 다시 가져오세요.",
+                  );
+                  return;
+                }
+                if (
+                  manual.trim() &&
+                  manual !== t &&
+                  !confirm("입력한 내용을 클립보드 답변으로 바꿀까요?")
+                )
+                  return;
+                paste(t);
+              } catch {
+                reply.current.focus();
+                tell("입력칸을 길게 눌러 답변을 붙여넣으세요.");
+              }
+            }}
+          >
+            답변 가져오기
+          </button>
+          <textarea
+            ref={reply}
+            rows={5}
+            aria-label="받은 답변"
+            placeholder="표정과 루틴 표시를 포함한 답변 전체"
+            value={manual}
+            onChange={(e) => paste(e.target.value)}
+          />
+          <button
+            className="primary"
+            disabled={busy || !manual.trim()}
+            onClick={submit}
+          >
+            {task.label === "대화"
+              ? "답변 저장"
+              : task.label === "가격 제안"
+                ? "가격 확인"
+                : "결과 적용"}
+          </button>
+        </div>
+      </details>
     </div>
   );
 }
@@ -973,10 +980,9 @@ function App({ initial }) {
                   </p>
                 </details>
                 <p>
-                  대화 자동 저장은 단축어에 복귀 주소 설정이 필요합니다.
-                  클립보드 가져오기 → 모델 사용(ChatGPT) → 클립보드에 복사
-                  순서입니다. 요청 화면에서 단축어를 실행하고 돌아와 답변
-                  가져오기를 누르세요. 대화, 기억, 부탁에 사용할 수 있어요.
+                  대화는 RoutineAI 실행 후 복귀 주소가 열리면 자동 저장돼요.
+                  처음부터 Safari에서 시작하고 같은 브라우저로 돌아오세요.
+                  기억과 부탁은 결과를 가져와 확인한 뒤 적용하세요.
                   단축어가 없으면 요청 복사와 ChatGPT 웹 열기를 사용하세요.
                 </p>
                 <a

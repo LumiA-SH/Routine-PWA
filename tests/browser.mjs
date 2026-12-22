@@ -68,9 +68,10 @@ try {
     await button("대화");
     await p.getByLabel("메시지", { exact: true }).fill("오늘 걷기 했어");
     await button("보내기");
-    await p.getByText("ChatGPT 웹 열기 ↗").waitFor();
+    await p.getByRole("button", { name: "RoutineAI 단축어 실행" }).waitFor();
+    assert.ok(await p.getByLabel("받은 답변").isHidden());
     assert.match(
-      await p.locator("details textarea").inputValue(),
+      await p.getByLabel("보낼 내용", { exact: true }).inputValue(),
       /오늘 걷기 했어/,
     );
     await button("RoutineAI 단축어 실행");
@@ -82,8 +83,9 @@ try {
     assert.match(old, /^[a-f0-9-]{36}$/);
     assert.equal(
       await p.evaluate(() => navigator.clipboard.readText()),
-      await p.locator("details textarea").inputValue(),
+      await p.getByLabel("보낼 내용", { exact: true }).inputValue(),
     );
+    await p.getByText("자동 저장이 안 됐나요? · 수동 입력").click();
     await button("답변 가져오기");
     assert.equal(await p.getByLabel("받은 답변").inputValue(), "");
     await p.reload();
@@ -92,6 +94,7 @@ try {
       (t) => navigator.clipboard.writeText(t),
       "[[expression:default]]\n[[routine:r0:1]]\n잘했어!",
     );
+    await p.getByText("자동 저장이 안 됐나요? · 수동 입력").click();
     await button("답변 가져오기");
     await button("답변 저장");
     await p.getByText("잘했어!", { exact: true }).waitFor();
