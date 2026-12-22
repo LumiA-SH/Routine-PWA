@@ -1,5 +1,6 @@
 import {
   begin,
+  waiting,
   completed,
   clearPending,
   capture,
@@ -116,7 +117,7 @@ const icon = (label, I, fn, other = {}) => (
     <I size={20} />
   </button>
 );
-function Exchange({ task, manual, paste, submit, busy, tell }) {
+function Exchange({ collect, task, manual, paste, submit, busy, tell }) {
   const [launched, launch] = useState(false),
     [copied, mark] = useState(false),
     preview = useRef(),
@@ -172,9 +173,14 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
       </button>
       <p>
         {task.label === "대화"
-          ? "단축어가 복귀 주소를 열면 답변이 자동 저장돼요. 직접 복사할 필요가 없어요."
+          ? "단축어가 끝나면 이 앱으로 돌아오세요. 답변이 안 보이면 아래 버튼을 눌러 저장하세요."
           : "결과를 가져온 뒤 직접 확인하고 적용하세요."}
       </p>
+      {chat && waiting(task.version) && (
+        <button className="primary" disabled={busy} onClick={() => collect()}>
+          답변 가져와 저장
+        </button>
+      )}
       {launched && <a href={shortcut}>단축어 다시 열기 ↗</a>}
       <details open={!chat}>
         <summary>{chat ? "자동 저장이 안 됐나요? · 수동 입력" : "결과 확인 및 적용"}</summary>
@@ -211,6 +217,12 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
                   !confirm("입력한 내용을 클립보드 답변으로 바꿀까요?")
                 )
                   return;
+                if (t.trim().startsWith("#ai=")) {
+                  if (chat) return paste(t.trim());
+                  const m = /^#ai=manual:([\s\S]+):end$/.exec(t.trim());
+                  if (!m) return tell("현재 작업에 맞는 답변이 아니에요.");
+                  return paste(decodeURIComponent(m[1]));
+                }
                 paste(t);
               } catch {
                 reply.current.focus();
@@ -354,6 +366,37 @@ function App({ initial }) {
       updated: Date.now(),
     });
   }
+  async function receive(hash) {
+    if (!hash) return;
+    if (running.current) {
+      tell("작업 중이에요. 클립보드에서 답변을 가져오세요.");
+      return;
+    }
+    await run(async () => {
+      const before = ref.current;
+      const { text, catalog } = parse(hash, before);
+      await change((d) => appendReply(d, text, catalog));
+      close();
+      go("대화");
+      try {
+        clearPending(before.rev);
+        localStorage.setItem(completed, String(ref.current.rev));
+      } catch {}
+      tell("단축어 답변을 저장했어요.");
+    });
+  }
+  async function collect(auto = false) {
+    if (running.current || document.hidden || !waiting(ref.current)) return;
+    let value;
+    try {
+      value = (await navigator.clipboard.readText()).trim();
+    } catch {
+      if (!auto) tell("붙여넣기를 허용하거나 수동 입력에 붙여넣어 주세요.");
+      return;
+    }
+    if (value.startsWith("#ai=")) await receive(value);
+    else if (!auto) tell("RoutineAI 답변이 없어요. 단축어 마지막 복사 동작을 확인하세요.");
+  }
   useEffect(() => {
     let active = true;
     async function refreshReply() {
@@ -376,35 +419,21 @@ function App({ initial }) {
       if (!document.hidden)
         refreshReply().catch(() => tell("새로고침해 답변을 확인하세요."));
     }
+    function resume() {
+      restore();
+      if (navigator.standalone || matchMedia("(display-mode: standalone)").matches)
+        collect(true);
+    }
     function syncReply(e) {
       if (e.key === completed) restore();
-    }
-    async function receive(hash) {
-      if (!hash) return;
-      if (running.current) {
-        tell("작업 중이에요. 클립보드에서 답변을 가져오세요.");
-        return;
-      }
-      await run(async () => {
-        const before = ref.current;
-        const { text, catalog } = parse(hash, before);
-        await change((d) => appendReply(d, text, catalog));
-        close();
-        go("대화");
-        try {
-          clearPending(before.rev);
-          localStorage.setItem(completed, String(ref.current.rev));
-        } catch {}
-        tell("단축어 답변을 저장했어요.");
-      });
     }
     function returned() {
       receive(capture());
     }
     window.addEventListener("hashchange", returned);
     window.addEventListener("storage", syncReply);
-    window.addEventListener("pageshow", restore);
-    document.addEventListener("visibilitychange", restore);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", resume);
     const hash = firstReply || capture();
     firstReply = null;
     receive(hash);
@@ -412,8 +441,8 @@ function App({ initial }) {
       active = false;
       window.removeEventListener("hashchange", returned);
       window.removeEventListener("storage", syncReply);
-      window.removeEventListener("pageshow", restore);
-      document.removeEventListener("visibilitychange", restore);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, []);
 
@@ -753,6 +782,9 @@ function App({ initial }) {
                   }
                 />
               </div>
+              {last?.role === "user" && !busy && waiting(v) && (
+                <button onClick={() => collect()}>답변 가져와 저장</button>
+              )}
               {last?.role === "user" && !busy && (
                 <button className="small" onClick={act(() => generate(true))}>
                   답변 이어서 입력
@@ -984,9 +1016,12 @@ function App({ initial }) {
           {page === "설정" && (
             <>
               <section>
-                <h3>RoutineAI · 자동 복귀 0.4</h3>
+                <h3>RoutineAI · 홈 화면 앱</h3>
+                <p>클립보드 가져오기 → ChatGPT 사용 → 응답 URL 인코딩 → 텍스트 → 텍스트를 클립보드에 복사. URL 열기는 삭제하세요.</p>
+                <code>#ai=[단축어 입력]:[URL 인코딩된 텍스트]:end</code>
+                <p>대괄호 두 곳은 변수로 넣으세요. 앱으로 돌아와 답변 가져와 저장을 누르고 붙여넣기를 허용하세요. 기억과 부탁은 결과를 확인한 뒤 적용하세요.</p>
                 <details>
-                  <summary>복귀 주소 설정 방법</summary>
+                  <summary>Safari에서만 사용하는 복귀 주소 방식</summary>
                   <p>
                     클립보드 복사 다음에 모델 응답을 URL 인코딩하고 텍스트
                     동작에 아래 형식을 넣으세요. 대괄호 부분은 단축어의 변수로
@@ -1003,9 +1038,6 @@ function App({ initial }) {
                   </p>
                 </details>
                 <p>
-                  대화는 RoutineAI 실행 후 복귀 주소가 열리면 자동 저장돼요.
-                  처음부터 Safari에서 시작하고 같은 브라우저로 돌아오세요.
-                  기억과 부탁은 결과를 가져와 확인한 뒤 적용하세요.
                   단축어가 없으면 요청 복사와 ChatGPT 웹 열기를 사용하세요.
                 </p>
                 <a
@@ -1536,6 +1568,7 @@ function App({ initial }) {
         {task && sheet.startsWith("ChatGPT ·") && (
           <Exchange
             key={task.label}
+            collect={collect}
             task={task}
             manual={manual}
             paste={paste}
@@ -1544,6 +1577,13 @@ function App({ initial }) {
             submit={act(async () => {
               if (ref.current !== task.version)
                 throw Error("자료가 변경됐어요. 요청을 다시 만드세요.");
+              if (manual.trim().startsWith("#ai=")) {
+                const { text, catalog } = parse(manual.trim(), ref.current);
+                await change((d) => appendReply(d, text, catalog));
+                clearPending(task.version.rev);
+                close();
+                return;
+              }
               const raw = manual
                 .trim()
                 .replace(/^~~~(?:json|text)?\s*\n([\s\S]*)\n~~~$/i, "$1")

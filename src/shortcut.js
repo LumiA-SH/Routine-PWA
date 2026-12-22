@@ -19,6 +19,11 @@ export function begin(task) {
   }
   return "shortcuts://run-shortcut?name=RoutineAI&input=text&text=" + id;
 }
+export function waiting(v) {
+  const req = JSON.parse(localStorage.getItem(key) || "null");
+  return req?.rev === v.rev && req.room === C.room(v.s) &&
+    Date.now() - req.time < 1800000;
+}
 export function clearPending(rev) {
   const pending = JSON.parse(localStorage.getItem(key) || "null");
   if (pending?.rev === rev) localStorage.removeItem(key);

@@ -191,6 +191,23 @@ try {
     console.log("PASS callback, replay, truncation, Unicode, multi-tab");
 
     await button("루틴");
+    await button("대화");
+    for (const auto of [false, true]) {
+      await p.getByLabel("메시지", { exact: true }).fill("홈 화면");
+      await button("보내기");
+      await button("RoutineAI 단축어 실행");
+      const id = await launch();
+      const text = auto ? "자동 수신" : "직접 수신";
+      await p.evaluate((t) => navigator.clipboard.writeText(t), fragment(id).replace(encodeURIComponent(answer), encodeURIComponent(text)));
+      if (auto) {
+        await p.evaluate(() => {
+          Object.defineProperty(navigator, "standalone", { value: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      } else await button("답변 가져와 저장");
+      await p.getByText(text, { exact: true }).first().waitFor();
+    }
+    await button("루틴");
     await button("다크 모드");
     await p.waitForFunction(() => navigator.serviceWorker.controller);
     await p.context().setOffline(true);
