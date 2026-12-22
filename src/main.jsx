@@ -813,12 +813,14 @@ function App({ initial }) {
           </h1>
           {page === "캐릭터" && (
             <>
-              {cta}
-              <button onClick={() => show("세계관과 내 배역")}>
-                {s.scene?.world?.split("\n")[0] || "세계관"} ·{" "}
-                {s.scene?.role?.split("\n")[0] || "내 배역"}
-                <ChevronRight />
-              </button>
+              <div className="row character-actions">
+                {cta}
+                <button onClick={() => show("세계관과 내 배역")}>
+                  {s.scene?.world?.split("\n")[0] || "세계관"} ·{" "}
+                  {s.scene?.role?.split("\n")[0] || "내 배역"}
+                  <ChevronRight />
+                </button>
+              </div>
               {s.characters.map((x) => (
                 <section key={x.id} className="line">
                   <button

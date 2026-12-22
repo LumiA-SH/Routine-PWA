@@ -40,6 +40,23 @@ try {
   const button = (name) =>
     p.getByRole("button", { name, exact: true }).first().click();
   try {
+    await button("캐릭터");
+    for (const width of [402, 375, 320]) {
+      await p.setViewportSize({ width, height: 675 });
+      const [a, b] = await Promise.all(
+        ["캐릭터 만들기", "세계관 · 내 배역"].map((name) =>
+          p.getByRole("button", { name, exact: true }).boundingBox(),
+        ),
+      );
+      assert.equal(a.height, b.height);
+      assert.ok(a.height >= 44 && b.x + b.width <= width);
+      if (width >= 375) assert.equal(a.y, b.y);
+      else assert.ok(a.y === b.y || b.y >= a.y + a.height);
+      const nav = await p.locator("nav").boundingBox();
+      assert.ok(nav.y + nav.height <= 675 && nav.y > b.y + b.height);
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    await button("대화");
     await button("캐릭터 만들기");
     await p.getByLabel("이름", { exact: true }).fill("윤");
     await p.getByLabel("성격과 말투").fill("다정하게");
