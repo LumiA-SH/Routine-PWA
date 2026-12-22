@@ -1,3 +1,12 @@
+import {
+  begin,
+  completed,
+  clearPending,
+  capture,
+  parse,
+  appendReply,
+} from "./shortcut.js";
+let firstReply = capture();
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -112,7 +121,7 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
     [copied, mark] = useState(false),
     preview = useRef(),
     reply = useRef();
-  const shortcut = "shortcuts://run-shortcut?name=RoutineAI";
+  const [shortcut, setShortcut] = useState("");
   async function copyRequest(start) {
     try {
       await navigator.clipboard.writeText(task.prompt);
@@ -124,8 +133,14 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
       return;
     }
     if (start) {
-      launch(true);
-      window.location.assign(shortcut);
+      try {
+        const url = begin(task);
+        setShortcut(url);
+        launch(true);
+        window.location.assign(url);
+      } catch {
+        tell("단축어 실행에 실패했어요. 직접 실행하세요.");
+      }
     }
   }
   return (
@@ -155,8 +170,9 @@ function Exchange({ task, manual, paste, submit, busy, tell }) {
         RoutineAI 단축어 실행
       </button>
       <p>
-        요청을 클립보드에 복사하고 단축어를 엽니다. 답변이 준비되면 Routine으로
-        돌아오세요.
+        {task.label === "대화"
+          ? "복귀 링크를 설정하면 답변을 자동 저장해요. 다른 창이 열리면 여기서 답변 가져오기를 누르세요."
+          : "결과를 가져온 뒤 직접 확인하고 적용하세요."}
       </p>
       {launched && <a href={shortcut}>열리지 않았다면 단축어 다시 열기 ↗</a>}
       <div className="row">
@@ -308,6 +324,69 @@ function App({ initial }) {
       updated: Date.now(),
     });
   }
+  useEffect(() => {
+    let active = true;
+    async function refreshReply() {
+      if (running.current) return;
+      const latest = await read();
+      if (
+        !active ||
+        !latest ||
+        latest.rev <= ref.current.rev ||
+        latest.rev !== Number(localStorage.getItem(completed))
+      )
+        return;
+      ref.current = latest;
+      setV(latest);
+      if (dialog.current?.open && dialog.current.querySelector(".exchange"))
+        close();
+      tell("다른 창에서 답변을 저장했어요.");
+    }
+    function restore() {
+      if (!document.hidden)
+        refreshReply().catch(() => tell("새로고침해 답변을 확인하세요."));
+    }
+    function syncReply(e) {
+      if (e.key === completed) restore();
+    }
+    async function receive(hash) {
+      if (!hash) return;
+      if (running.current) {
+        tell("작업 중이에요. 클립보드에서 답변을 가져오세요.");
+        return;
+      }
+      await run(async () => {
+        const before = ref.current;
+        const { text, catalog } = parse(hash, before);
+        await change((d) => appendReply(d, text, catalog));
+        close();
+        go("대화");
+        try {
+          clearPending(before.rev);
+          localStorage.setItem(completed, String(ref.current.rev));
+        } catch {}
+        tell("단축어 답변을 저장했어요.");
+      });
+    }
+    function returned() {
+      receive(capture());
+    }
+    window.addEventListener("hashchange", returned);
+    window.addEventListener("storage", syncReply);
+    window.addEventListener("pageshow", restore);
+    document.addEventListener("visibilitychange", restore);
+    const hash = firstReply || capture();
+    firstReply = null;
+    receive(hash);
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", returned);
+      window.removeEventListener("storage", syncReply);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", restore);
+    };
+  }, []);
+
   const close = () => {
     setTask(null);
     open("");
@@ -478,28 +557,8 @@ function App({ initial }) {
         "\n최근 대화입니다. 마지막 사용자 메시지에만 답하세요.\n" +
         JSON.stringify(input),
       async (raw) => {
-        const f = C.frame(raw, c),
-          r = catalog.find((x) => x.id === f.proposal?.id);
-        if (!f.text.trim()) throw Error("답변을 확인하세요.");
-        await change((d) => {
-          d.history[k].push({
-            role: "assistant",
-            at: Date.now(),
-            content: f.text,
-            expression: f.expression,
-            offer:
-              r && f.proposal.quantity <= r.remaining
-                ? {
-                    id: r.routine_id,
-                    date: day(),
-                    count: r.expected,
-                    quantity: f.proposal.quantity,
-                    revision: r.revision,
-                  }
-                : null,
-          });
-          C.consume(d, c.id);
-        });
+        await change((d) => appendReply(d, raw, catalog));
+        clearPending(current.rev);
         close();
       },
       current,
@@ -893,13 +952,30 @@ function App({ initial }) {
           {page === "설정" && (
             <>
               <section>
-                <h3>RoutineAI · iPhone 단축어</h3>
+                <h3>RoutineAI · 자동 복귀 0.4</h3>
+                <details>
+                  <summary>복귀 주소 설정 방법</summary>
+                  <p>
+                    클립보드 복사 다음에 모델 응답을 URL 인코딩하고 텍스트
+                    동작에 아래 형식을 넣으세요. 대괄호 부분은 단축어의 변수로
+                    교체하세요. 마지막에 URL 열기를 추가하세요.
+                  </p>
+                  <code style={{ overflowWrap: "anywhere" }}>
+                    {location.origin +
+                      location.pathname +
+                      "#ai=[단축어 입력]:[URL 인코딩 결과]:end"}
+                  </code>
+                  <p>
+                    같은 Safari 저장소로 돌아왔을 때만 자동 저장합니다. 주소에
+                    답변이 들어가므로 링크를 공유하지 마세요.
+                  </p>
+                </details>
                 <p>
-                  단축어 앱에 RoutineAI를 만드세요. 클립보드 가져오기 → 모델
-                  사용(ChatGPT) → 클립보드에 복사 순서입니다. 요청 화면에서
-                  단축어를 실행하고 돌아와 답변 가져오기를 누르세요. 대화, 기억,
-                  부탁에 사용할 수 있어요. 단축어가 없으면 요청 복사와 ChatGPT
-                  웹 열기를 사용하세요.
+                  대화 자동 저장은 단축어에 복귀 주소 설정이 필요합니다.
+                  클립보드 가져오기 → 모델 사용(ChatGPT) → 클립보드에 복사
+                  순서입니다. 요청 화면에서 단축어를 실행하고 돌아와 답변
+                  가져오기를 누르세요. 대화, 기억, 부탁에 사용할 수 있어요.
+                  단축어가 없으면 요청 복사와 ChatGPT 웹 열기를 사용하세요.
                 </p>
                 <a
                   href="https://chatgpt.com/"

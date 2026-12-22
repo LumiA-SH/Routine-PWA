@@ -2,6 +2,7 @@ import { preview } from "vite";
 import { chromium, webkit } from "playwright";
 import assert from "node:assert/strict";
 const server = await preview({
+  build: { outDir: process.env.ROUTINE_DIST || "dist" },
   preview: { host: "127.0.0.1", port: 4193, strictPort: true },
   base: "/Routine-PWA/",
 });
@@ -11,11 +12,12 @@ try {
   browser = process.env.ROUTINE_WEBKIT
     ? await webkit.launch()
     : await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  const p = await browser.newPage({
+  const context = await browser.newContext({
     isMobile: true,
     hasTouch: true,
     viewport: { width: 390, height: 844 },
   });
+  const p = await context.newPage();
   p.setDefaultTimeout(4000);
   p.on("pageerror", (e) => console.error(e.message));
   const external = [];
@@ -55,10 +57,12 @@ try {
       /오늘 걷기 했어/,
     );
     await button("RoutineAI 단축어 실행");
-    assert.equal(
-      await p.locator('a[href^="shortcuts:"]').getAttribute("href"),
-      "shortcuts://run-shortcut?name=RoutineAI",
-    );
+    const launch = async () =>
+      new URL(
+        await p.locator('a[href^="shortcuts:"]').getAttribute("href"),
+      ).searchParams.get("text");
+    const old = await launch();
+    assert.match(old, /^[a-f0-9-]{36}$/);
     assert.equal(
       await p.evaluate(() => navigator.clipboard.readText()),
       await p.locator("details textarea").inputValue(),
@@ -86,8 +90,76 @@ try {
     await button("결과 적용");
     await p.getByText("산책을 좋아한다").first().waitFor();
     assert.deepEqual(external, []);
-    await button("루틴");
+    await button("대화");
+    await p.getByLabel("메시지", { exact: true }).fill("다녀왔어");
+    await button("보내기");
+    await button("RoutineAI 단축어 실행");
+    const token = await launch();
+    const answer = "반가워! #한글 + & ? 90%\n두 번째 줄";
+    const fragment = (id) =>
+      "#ai=" +
+      id +
+      ":" +
+      encodeURIComponent(
+        "[[expression:default]]\n[[routine:none]]\n" + answer,
+      ) +
+      ":end";
+    const back = await p.context().newPage();
+    const urls = [];
+    back.on("request", (r) => urls.push(r.url()));
+    await back.goto(url + fragment(old));
+    await back
+      .getByRole("status")
+      .filter({ hasText: /이미 처리했거나/ })
+      .first()
+      .waitFor({ timeout: 5000 });
+    await back.goto(url + fragment(token));
+    await back
+      .getByText(/반가워!/)
+      .first()
+      .waitFor({ timeout: 5000 });
+    assert.equal(back.url(), url);
+    assert(
+      !urls.some(
+        (x) => x.includes("ai=") || x.includes(encodeURIComponent("반가워")),
+      ),
+    );
+    await back.goto(url + fragment(token));
+    await back
+      .getByRole("status")
+      .filter({ hasText: /이미 처리했거나/ })
+      .first()
+      .waitFor({ timeout: 5000 });
+    await back.close();
+    await p.bringToFront();
+    await p
+      .getByText(/반가워!/)
+      .first()
+      .waitFor();
+    await button("나눈 이야기");
+    assert.equal(
+      await p.locator("article").filter({ hasText: "반가워!" }).count(),
+      1,
+    );
+    await button("닫기");
+    await p.getByLabel("메시지", { exact: true }).fill("마지막");
+    await button("보내기");
+    await button("RoutineAI 단축어 실행");
+    const next = await launch();
+    await p.goto(url + "#ai=" + next + ":broken");
+    await p
+      .getByText(/주소가 잘렸어요/)
+      .first()
+      .waitFor();
+    await p.goto(url + fragment(next));
+    await p
+      .getByRole("status")
+      .filter({ hasText: "단축어 답변을 저장했어요." })
+      .first()
+      .waitFor();
+    console.log("PASS callback, replay, truncation, Unicode, multi-tab");
 
+    await button("루틴");
     await button("다크 모드");
     await p.waitForFunction(() => navigator.serviceWorker.controller);
     await p.context().setOffline(true);
