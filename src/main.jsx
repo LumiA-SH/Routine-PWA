@@ -254,6 +254,29 @@ function Field({ label, ...props }) {
   );
 }
 function App({ initial }) {
+  useEffect(() => {
+    // iOS can pan the visual viewport without resizing the layout viewport.
+    const view = window.visualViewport;
+    if (!view) return;
+    const style = document.documentElement.style;
+    function fit() {
+      if (view.scale !== 1 || !view.height) return;
+      style.setProperty("--view-height", view.height + "px");
+      style.setProperty("--view-top", Math.max(0, view.offsetTop) + "px");
+    }
+    fit();
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    window.addEventListener("pageshow", fit);
+    return () => {
+      view.removeEventListener("resize", fit);
+      view.removeEventListener("scroll", fit);
+      window.removeEventListener("pageshow", fit);
+      style.removeProperty("--view-height");
+      style.removeProperty("--view-top");
+    };
+  }, []);
+
   const [v, setV] = useState(initial),
     ref = useRef(initial),
     [page, go] = useState("대화"),

@@ -109,11 +109,24 @@ svg {
   outline: 3px solid #ba8ccc;
   outline-offset: 2px;
 }
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#root {
+  position: fixed;
+  inset: var(--view-top, 0px) 0 auto;
+  height: var(--view-height, 100dvh);
+  container-type: size;
+}
 .app {
   max-width: 780px;
   margin: auto;
-  height: 100vh;
-  height: 100dvh;
+  height: 100%;
+  overflow: hidden;
   background: var(--bg);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -269,7 +282,9 @@ header {
   border-radius: 23px 23px 23px 5px;
   box-shadow: 0 7px 32px #66466711;
   overflow: auto;
+  overscroll-behavior: contain;
   max-height: 37dvh;
+  max-height: 37cqh;
   min-height: 110px;
 }
 .speech strong {
@@ -503,8 +518,8 @@ a {
     font-size: 16px;
   }
 }
-@media (max-height: 480px) {
-  nav,
+@container (max-height: 480px) {
+  .app:has(.stage) nav,
   .bottom > .line,
   .toolbar,
   .art {
@@ -514,10 +529,11 @@ a {
     overflow: auto;
   }
   .speech {
-    max-height: 24vh;
+    max-height: 24cqh;
+    min-height: 56px;
   }
-  .app {
-    grid-template-rows: auto 1fr;
+  .app:has(.stage) {
+    grid-template-rows: auto minmax(0, 1fr);
   }
 }
 @media (min-width: 600px) {

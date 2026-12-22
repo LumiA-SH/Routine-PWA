@@ -66,6 +66,17 @@ try {
     await p.getByLabel("루틴 이름").fill("걷기");
     await button("루틴 저장");
     await button("대화");
+    await p.getByLabel("메시지", { exact: true }).focus();
+    for (const height of [675, 355, 844]) {
+      await p.setViewportSize({ width: 402, height });
+      await p.waitForFunction(() =>
+        Math.abs(document.querySelector(".app").clientHeight - visualViewport.height) < 1,
+      );
+      await p.evaluate(() => window.scrollBy(0, 120));
+      assert.equal(await p.evaluate(() => window.scrollY), 0);
+      const box = await p.locator(".compose").boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= height);
+    }
     await p.getByLabel("메시지", { exact: true }).fill("오늘 걷기 했어");
     await button("보내기");
     await p.getByRole("button", { name: "RoutineAI 단축어 실행" }).waitFor();
