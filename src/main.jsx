@@ -39,7 +39,7 @@ import {
 } from "./storage";
 import * as D from "./drive";
 import { sync, pull } from "./cloud";
-import { api, local, dataUrl, converse, memo, cast, requestBody } from "./ai";
+import { memo, cast, requestBody } from "./ai";
 import "./style.css";
 const id = () => crypto.randomUUID(),
   { room, day, progress } = C;
@@ -107,6 +107,90 @@ const icon = (label, I, fn, other = {}) => (
     <I size={20} />
   </button>
 );
+function Exchange({ task, manual, paste, submit, busy, tell }) {
+  const [copied, mark] = useState(false),
+    preview = useRef(),
+    reply = useRef();
+  return (
+    <div className="exchange">
+      <strong>1. 요청을 복사해 ChatGPT에 보내세요</strong>
+      <p>
+        설정과 기억 등 개인 정보가 포함될 수 있어요. 사진은 ChatGPT에 따로
+        첨부하세요.
+      </p>
+      <details ref={preview}>
+        <summary>
+          보낼 내용 확인 · {task.prompt.length.toLocaleString()}자
+        </summary>
+        <textarea
+          aria-label="보낼 내용"
+          readOnly
+          rows={5}
+          value={task.prompt}
+          onFocus={(e) => e.target.select()}
+        />
+      </details>
+      <button
+        className={copied ? "" : "primary"}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(task.prompt);
+            mark(true);
+          } catch {
+            preview.current.open = true;
+            preview.current.querySelector("textarea").select();
+            tell("선택한 내용을 길게 눌러 복사하세요.");
+          }
+        }}
+      >
+        {copied ? "✓ 복사됨 · 다시 복사" : "요청 복사"}
+      </button>
+      <a
+        className={copied ? "primary" : ""}
+        href="https://chatgpt.com/"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        ChatGPT 웹 열기 ↗
+      </a>
+      <strong>2. 답변을 복사해 돌아오세요</strong>
+      <button
+        onClick={async () => {
+          try {
+            const t = await navigator.clipboard.readText();
+            if (!t) throw Error();
+            paste(t);
+          } catch {
+            reply.current.focus();
+            tell("아래 입력칸을 길게 눌러 붙여넣으세요.");
+          }
+        }}
+      >
+        답변 붙여넣기
+      </button>
+      <textarea
+        ref={reply}
+        rows={5}
+        aria-label="받은 답변"
+        placeholder="표정과 루틴 표시를 포함한 답변 전체"
+        value={manual}
+        onChange={(e) => paste(e.target.value)}
+      />
+      <button
+        className="primary"
+        disabled={busy || !manual.trim()}
+        onClick={submit}
+      >
+        {task.label === "대화"
+          ? "답변 저장"
+          : task.label === "가격 제안"
+            ? "가격 확인"
+            : "결과 적용"}
+      </button>
+    </div>
+  );
+}
+
 function Field({ label, ...props }) {
   return (
     <label>
@@ -124,13 +208,11 @@ function App({ initial }) {
     [notice, setNotice] = useState(""),
     [dark, theme] = useState(localStorage.getItem(pref + "dark") === "1"),
     [msg, type] = useState(""),
-    [partial, stream] = useState(""),
+    [task, setTask] = useState(null),
     [busy, setBusy] = useState(false),
     running = useRef(false),
     [photo, attach] = useState(),
     [q, search] = useState(""),
-    [auth, setAuth] = useState({}),
-    [model, setModel] = useState(localStorage.getItem(pref + "model") || ""),
     [client, setClient] = useState(localStorage.getItem(pref + "client") || ""),
     [cloud, cloudState] = useState(""),
     [conflict, choose] = useState(),
@@ -142,7 +224,6 @@ function App({ initial }) {
     [install, setInstall] = useState(),
     timer = useRef(),
     dialog = useRef(),
-    loginPoll = useRef(),
     queue = useRef(Promise.resolve());
   const { s, files } = v,
     c = s.characters.find((x) => x.id === s.selected),
@@ -154,7 +235,6 @@ function App({ initial }) {
       c?.expressions.find((x) => x.id === latest?.expression)?.image ||
       c?.portrait,
     mem = s.memories?.[k] || [],
-    available = auth.connected && model,
     done = s.routines.filter((r) => progress(s, r).count >= r.target).length;
   function tell(m) {
     setNotice(String(m));
@@ -172,7 +252,6 @@ function App({ initial }) {
     } finally {
       running.current = false;
       setBusy(false);
-      stream("");
     }
   }
   const act = (fn) => () => run(fn);
@@ -199,6 +278,7 @@ function App({ initial }) {
     });
   }
   const close = () => {
+    setTask(null);
     open("");
     edit(null);
     search("");
@@ -240,25 +320,10 @@ function App({ initial }) {
     }, 800);
     return () => clearTimeout(t);
   }, [v.rev]);
-  async function authCheck() {
-    if (!local) return;
-    try {
-      const a = await api("status");
-      setAuth(a);
-      if (a.models.length) {
-        setModel((x) => (a.models.includes(x) ? x : a.models[0]));
-        clearInterval(loginPoll.current);
-      }
-    } catch (e) {
-      setAuth({ status: e.message });
-    }
-  }
   useEffect(() => {
-    authCheck();
     const online = () => {
         setDay(day());
         setOnline(navigator.onLine);
-        if (!document.hidden) authCheck();
       },
       ready = (e) => {
         e.preventDefault();
@@ -282,7 +347,7 @@ function App({ initial }) {
       clearTimeout(i);
       window.removeEventListener("pageshow", midnight);
       document.removeEventListener("visibilitychange", midnight);
-      clearInterval(loginPoll.current);
+
       events.forEach((t) => window.removeEventListener(t, online));
       window.removeEventListener("beforeinstallprompt", ready);
     };
@@ -375,72 +440,107 @@ function App({ initial }) {
       type("");
       attach(null);
     }
-    if (!available) {
-      show("ChatGPT로 이어서 대화");
+    const { instructions, input, catalog } = requestBody(current.s);
+    exchange(
+      "대화",
+      instructions +
+        "\n최근 대화입니다. 마지막 사용자 메시지에만 답하세요.\n" +
+        JSON.stringify(input),
+      async (raw) => {
+        const f = C.frame(raw, c),
+          r = catalog.find((x) => x.id === f.proposal?.id);
+        if (!f.text.trim()) throw Error("답변을 확인하세요.");
+        await change((d) => {
+          d.history[k].push({
+            role: "assistant",
+            at: Date.now(),
+            content: f.text,
+            expression: f.expression,
+            offer:
+              r && f.proposal.quantity <= r.remaining
+                ? {
+                    id: r.routine_id,
+                    date: day(),
+                    count: r.expected,
+                    quantity: f.proposal.quantity,
+                    revision: r.revision,
+                  }
+                : null,
+          });
+          C.consume(d, c.id);
+        });
+        close();
+      },
+      current,
+    );
+  }
+  function exchange(label, prompt, accept, version = ref.current) {
+    paste("");
+    setTask({ label, prompt, accept, version });
+    show("ChatGPT 웹 · " + label);
+  }
+  function memoryTask(merge) {
+    const m = memo(s, merge);
+    exchange(merge ? "폴더 통합" : "기억 갱신", m.prompt, async (raw) => {
+      await change(m.applyReply(raw));
+      close();
+      tell("기억을 정리했어요.");
+    });
+  }
+  function rewardTask(kind, payload, quote) {
+    if (kind === "custom" && !quote) {
+      if (!payload.trim()) throw Error("부탁을 입력하세요.");
+      exchange(
+        "가격 제안",
+        C.quote(cast(s)) + "\n부탁 내용 " + payload,
+        (raw) => {
+          const q = C.object(raw);
+          if (q.accepted !== true)
+            throw Error(q.reason || "거절된 부탁입니다.");
+          if (
+            !["once", "five_turns"].includes(q.mode) ||
+            !Number.isInteger(q.price) ||
+            q.price < 1 ||
+            q.price > 500 ||
+            !C.validText(q.summary, 300)
+          )
+            throw Error("가격 제안 형식을 확인하세요.");
+          if (confirm(q.summary + " · " + q.price + " P로 부탁할까요?"))
+            rewardTask(kind, payload, q);
+        },
+      );
       return;
     }
-    const response = await converse(current, model, stream);
-    const n = await change((d) => {
-      d.history[k].push(response);
-      C.consume(d, c.id);
-    });
-    if (C.pending(n.s, k)) {
-      try {
-        const apply = await memo(n.s, model);
-        await change(apply);
-      } catch {
-        tell("대화는 저장됐어요. 기억 화면에서 다시 정리하세요.");
-      }
-    }
-  }
-  async function buy(kind, payload) {
-    if (!available) throw Error("휴대폰 로컬판에서 ChatGPT를 연결하세요.");
-    let quote;
-    if (kind === "custom") {
-      quote = C.object(
-        (
-          await api("chat", {
-            model,
-            instructions: C.quote(cast(s)),
-            input: [{ role: "user", content: payload }],
-          })
-        ).raw,
-      );
-      if (quote.accepted !== true)
-        throw Error(quote.reason || "부탁을 할 수 없어요.");
-      if (!confirm(quote.summary + " · " + quote.price + " P를 사용할까요?"))
-        return;
-    }
-    let p;
-    await change((d) => {
-      p = C.reserve(d, c.id, kind, payload, quote);
-    });
-    try {
-      const r = await api("chat", {
-        model,
-        instructions: C.reward(cast(s), p, s.effects[c.id] || {}),
-        input: [{ role: "user", content: "확인한 부탁을 수행해 주세요." }],
-      });
-      const match = /^\s*\[\[reward:(ok|decline)\]\]/.exec(r.raw);
-      if (!match) throw Error("부탁 응답 형식 오류");
-      const f = C.frame(r.raw.slice(match[0].length), c);
-      if (!f.text) throw Error("빈 응답");
-      await change((d) => {
-        if (match[1] === "ok") C.finish(d, p.id, f.text);
-        else C.refund(d, p.id, "거절");
-        (d.history[k] ??= []).push({
-          role: "assistant",
-          at: Date.now(),
-          content: f.text,
-          expression: f.expression,
+    const preview = C.reserve(structuredClone(s), c.id, kind, payload, quote);
+    exchange(
+      "부탁 · " + preview.price + " P",
+      C.reward(cast(s), preview, s.effects[c.id] || {}),
+      async (raw) => {
+        const m = /^\s*\[\[reward:(ok|decline)\]\]/.exec(raw);
+        if (!m)
+          throw Error(
+            "첫 줄에 [[reward:ok]] 또는 [[reward:decline]]이 필요해요.",
+          );
+        const f = C.frame(raw.slice(m[0].length), c);
+        if (!f.text.trim()) throw Error("답변을 확인하세요.");
+        await change((d) => {
+          if (m[1] === "ok") {
+            const p = C.reserve(d, c.id, kind, payload, quote);
+            C.finish(d, p.id, f.text);
+          }
+          (d.history[k] ??= []).push({
+            role: "assistant",
+            at: Date.now(),
+            content: f.text,
+            expression: f.expression,
+          });
         });
-      });
-      go("대화");
-    } catch (e) {
-      await change((d) => C.refund(d, p.id, "연결 오류"));
-      throw e;
-    }
+        close();
+        go("대화");
+      },
+    );
   }
+
   async function report(r, offer) {
     await change((d) => {
       if (offer && r.revision !== offer.revision)
@@ -470,13 +570,7 @@ function App({ initial }) {
     ["기억", BookHeart],
     ["설정", Settings2],
   ];
-  const status = online
-    ? available
-      ? "ChatGPT 연결됨"
-      : local
-        ? "로컬 모드"
-        : "Pages 모드"
-    : "오프라인";
+  const status = online ? "ChatGPT 웹" : "오프라인";
   return (
     <div className="app" aria-busy={busy}>
       <header>
@@ -530,7 +624,6 @@ function App({ initial }) {
               <div className="words">
                 <Rich
                   text={
-                    partial ||
                     (last?.role === "user"
                       ? "나 · " + last.content
                       : latest?.content) ||
@@ -542,7 +635,7 @@ function App({ initial }) {
               </div>
               {last?.role === "user" && !busy && (
                 <button className="small" onClick={act(() => generate(true))}>
-                  {available ? "답변 다시 받기" : "ChatGPT로 이어서 대화"}
+                  답변 이어서 입력
                 </button>
               )}
               {proposed && (
@@ -726,11 +819,7 @@ function App({ initial }) {
                     {[false, true].map((merge) => (
                       <button
                         key={String(merge)}
-                        disabled={!available}
-                        onClick={act(async () => {
-                          await change(await memo(s, model, merge));
-                          tell("정리했습니다.");
-                        })}
+                        onClick={act(() => memoryTask(merge))}
                       >
                         {merge ? "폴더 통합" : "AI 갱신"}
                       </button>
@@ -773,89 +862,29 @@ function App({ initial }) {
           {page === "설정" && (
             <>
               <section>
-                <h3>ChatGPT 연결</h3>
-                {local ? (
-                  <>
-                    <p>
-                      {auth.status ||
-                        "휴대폰의 Termux를 실행한 상태에서 연결하세요."}
-                    </p>
-                    <button
-                      onClick={act(async () => {
-                        if (auth.connected) {
-                          await api("logout");
-                          setAuth({});
-                          return;
-                        }
-                        const w = window.open("about:blank", "_blank");
-                        try {
-                          const { url } = await api("login");
-                          if (!w)
-                            throw Error("팝업을 허용하고 다시 시도하세요.");
-                          w.opener = null;
-                          w.location.replace(url);
-                          clearInterval(loginPoll.current);
-                          loginPoll.current = setTimeout(authCheck, 5000);
-                        } catch (e) {
-                          w?.close();
-                          throw e;
-                        }
-                      })}
-                    >
-                      {auth.connected ? "연결 해제" : "ChatGPT 계정으로 로그인"}
-                    </button>
-                    {auth.connected && (
-                      <>
-                        <label>
-                          대화 모델
-                          <select
-                            value={model}
-                            onChange={(e) => {
-                              setModel(e.target.value);
-                              localStorage.setItem(
-                                pref + "model",
-                                e.target.value,
-                              );
-                            }}
-                          >
-                            {auth.models?.map((x) => (
-                              <option key={x}>{x}</option>
-                            ))}
-                          </select>
-                        </label>
-                        <button
-                          onClick={act(async () => {
-                            await api("models");
-                            await authCheck();
-                          })}
-                        >
-                          모델 새로고침
-                        </button>
-                      </>
+                <h3>ChatGPT 웹</h3>
+                <p>
+                  대화 요청을 복사해 ChatGPT에 붙여넣고, 답변을 복사해 이곳으로
+                  돌아오세요. 별도 API 키는 필요 없어요. 기억 정리와 부탁도 같은
+                  방식으로 진행합니다.
+                </p>
+                <a
+                  href="https://chatgpt.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  ChatGPT 열기 ↗
+                </a>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={!!s.settings.web}
+                    onChange={act(() =>
+                      change((d) => (d.settings.web = !d.settings.web)),
                     )}
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={!!s.settings.web}
-                        onChange={act(() =>
-                          change((d) => (d.settings.web = !d.settings.web)),
-                        )}
-                      />
-                      대화에서 인터넷 검색 허용
-                    </label>
-                    <p>
-                      대화할 때 캐릭터, 세계관, 최근 대화, 기억과 첨부가
-                      OpenAI에 전달됩니다. 기억 정리와 부탁도 계정 사용량에
-                      포함됩니다.
-                    </p>
-                  </>
-                ) : (
-                  <p>
-                    Pages에서는 대화 요청을 복사하고 답변을 붙여넣을 수 있어요.
-                    직접 로그인하려면 이 휴대폰의 Termux에서 Routine을 시작하고
-                    표시된 주소를 여세요.
-                  </p>
-                )}
+                  />
+                  필요할 때 웹 검색을 요청에 포함
+                </label>{" "}
               </section>
               <section>
                 <h3>기기 저장소</h3>
@@ -1009,7 +1038,8 @@ function App({ initial }) {
                   </button>
                 ) : (
                   <p>
-                    Chrome 메뉴에서 홈 화면에 추가 또는 앱 설치를 선택하세요.
+                    iPhone Safari에서 공유 → 홈 화면에 추가를 선택하세요. 이후
+                    홈 화면 아이콘으로 열어 같은 저장소를 사용하세요.
                   </p>
                 )}
                 <small>Routine Mobile 0.1.0</small>
@@ -1334,7 +1364,7 @@ function App({ initial }) {
         )}
         {sheet === "부탁하기" && (
           <>
-            <p>현재 {s.wallet} P · 실행에 실패하거나 거절되면 환불됩니다.</p>
+            <p>현재 {s.wallet} P · 수락한 답변을 저장할 때만 차감됩니다.</p>
             <Field
               label="애칭 또는 직접 부탁할 내용"
               value={manual}
@@ -1349,16 +1379,12 @@ function App({ initial }) {
             }).map(([kind, label]) => (
               <button
                 key={kind}
-                disabled={!available || busy}
-                onClick={act(async () => {
-                  await buy(kind, manual);
-                  close();
-                })}
+                disabled={busy}
+                onClick={act(() => rewardTask(kind, manual))}
               >
                 {label} · {C.prices[kind] ?? "가격 제안"} P
               </button>
             ))}
-            {!available && <p>로컬판 ChatGPT 연결이 필요합니다.</p>}
             <h3>편지함</h3>
             {s.letters
               .filter((x) => x.character === c?.id)
@@ -1367,65 +1393,29 @@ function App({ initial }) {
               ))}
           </>
         )}
-        {sheet === "ChatGPT로 이어서 대화" && c && (
-          <>
-            <p>
-              기기에는 메시지가 저장됐어요. 자동 답변은 로컬판에서 계정을
-              연결하세요. 수동으로 이어갈 때는 캐릭터 설정, 기억과 최근 대화를
-              포함한 요청을 복사하세요. 사진은 별도로 첨부해야 합니다.
-            </p>
-            <button
-              onClick={act(async () => {
-                const { instructions, input } = requestBody(s);
-                await navigator.clipboard.writeText(
-                  instructions + "\n" + JSON.stringify(input),
+        {task && sheet.startsWith("ChatGPT 웹 ·") && (
+          <Exchange
+            key={task.label}
+            task={task}
+            manual={manual}
+            paste={paste}
+            busy={busy}
+            tell={tell}
+            submit={act(async () => {
+              if (ref.current !== task.version)
+                throw Error("자료가 변경됐어요. 요청을 다시 만드세요.");
+              const raw = manual
+                .trim()
+                .replace(/^~~~(?:json|text)?\s*\n([\s\S]*)\n~~~$/i, "$1")
+                .replace(
+                  /^\x60{3}(?:json|text)?\s*\n([\s\S]*)\n\x60{3}$/i,
+                  "$1",
                 );
-                tell("요청을 복사했어요.");
-              })}
-            >
-              대화 요청 복사
-            </button>
-            <a href="https://chatgpt.com/" target="_blank" rel="noreferrer">
-              ChatGPT 열기 ↗
-            </a>
-            <Field
-              label="받은 답변"
-              rows={5}
-              value={manual}
-              onChange={(e) => paste(e.target.value)}
-            />
-            <button
-              className="primary"
-              disabled={!manual.trim()}
-              onClick={act(async () => {
-                const f = C.frame(manual, c),
-                  r = requestBody(s).catalog.find(
-                    (x) => x.id === f.proposal?.id,
-                  );
-                if (!f.text.trim()) throw Error("답변 내용을 확인하세요.");
-                await change((d) =>
-                  d.history[k].push({
-                    role: "assistant",
-                    at: Date.now(),
-                    content: f.text,
-                    expression: f.expression,
-                    offer: r
-                      ? {
-                          id: r.routine_id,
-                          date: today,
-                          count: r.expected,
-                          quantity: f.proposal.quantity,
-                          revision: r.revision,
-                        }
-                      : null,
-                  }),
-                );
-                close();
-              })}
-            >
-              답변 저장
-            </button>
-          </>
+              if (!raw || raw === task.prompt || raw.length > 120000)
+                throw Error("요청 대신 ChatGPT의 답변을 입력하세요.");
+              await task.accept(raw);
+            })}
+          />
         )}
         {notice && <div className="notice">{notice}</div>}
       </dialog>

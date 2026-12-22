@@ -524,3 +524,28 @@ a {
     padding: 30px;
   }
 }
+.exchange {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.exchange a {
+  text-align: center;
+  border-radius: 14px;
+  padding: 12px;
+}
+.exchange p {
+  margin: 0;
+}
+.exchange strong:not(:first-child) {
+  margin-top: 12px;
+}
+.exchange summary {
+  cursor: pointer;
+}
+.exchange textarea {
+  width: 100%;
+  font-size: 16px;
+}
