@@ -18,3 +18,9 @@ test("drive", () => {
   assert.equal(decide(v, [a]).type, "ack");
   assert.throws(() => decide(v, [{ ...a, parents: ["missing"] }]));
 });
+test("long character profile survives backup and restore", async () => {
+  const v = blank();
+  const profile = "대화 시험".repeat(20000) + "끝";
+  v.s.characters.push({id:"11111111-1111-4111-8111-111111111111",name:"시험",profile,expressions:[]});
+  assert.equal((await unpack(pack(v))).s.characters[0].profile, profile);
+});

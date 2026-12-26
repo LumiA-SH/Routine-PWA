@@ -196,7 +196,7 @@ function validate(s) {
     if (!/^[\da-f-]{36}$/i.test(c.id) || !validText(c.name, 80))
       throw Error("항목 오류");
   for (const c of s.characters) {
-    validText(c.profile, 30000);
+    validText(c.profile, Infinity);
     if (!Array.isArray(c.expressions)) throw Error("표정 오류");
   }
   for (const h of Object.values(s.history))

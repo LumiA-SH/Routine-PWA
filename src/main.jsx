@@ -1242,9 +1242,9 @@ function App({ initial }) {
             onSubmit={form(async (a) => {
               const file = await pic(a.portrait),
                 profile = a.md?.size ? await a.md.text() : a.profile;
-              if (!a.name.trim() || !profile.trim() || profile.length > 30000)
+              if (!a.name.trim() || !profile.trim())
                 throw Error(
-                  "이름과 설정을 확인하세요. 설정은 최대 3만 자입니다.",
+                  "이름과 설정을 확인하세요.",
                 );
               await change(
                 (d) => {
